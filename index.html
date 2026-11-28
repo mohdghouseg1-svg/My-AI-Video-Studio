@@ -81,44 +81,99 @@ function stopVoice() {
 const WORKER_URL = 
   "https://shiny-surf-8b53.mohdghouseg1.workers.dev";
 async function generateVideo() {
- const prompt=document.getElementById("prompt").value.trim();
- if (!prompt) return alert("Please enter your video prompt.");
- if (!scenes.length) return alert("Please create a Scene Plan first.");
- if (!WORKER_URL) return alert("Cloudflare Worker is not connected yet.");
+  const prompt = document.getElementById("prompt").value.trim();
 
- const button=document.getElementById("generateButton");
- const status=document.getElementById("status");
- button.disabled=true;
- status.textContent="Sending request to AI video server...";
+  if (!prompt) return alert("Please enter your video prompt.");
+  if (!scenes.length) return alert("Please create a Scene Plan first.");
 
- try {
-  const response=await fetch(WORKER_URL.replace(/\/$/,"")+"/api/generate",{
-   method:"POST",
-   headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({prompt,scenes})
-  });
-  const data=await response.json();
-  if (!response.ok) throw new Error(data.error||"Video request failed.");
-  if (!data.videoUrl) throw new Error("Video URL not received from server.");
+  const button = document.getElementById("generateButton");
+  const status = document.getElementById("status");
 
-  const videoUrl=new URL(data.videoUrl,WORKER_URL);
-  if (!["https:","http:"].includes(videoUrl.protocol)) throw new Error("Invalid video URL.");
+  button.disabled = true;
+  document.getElementById("videoOutput").replaceChildren();
 
-  const video=document.createElement("video");
-  video.controls=true;
-  video.playsInline=true;
-  video.src=videoUrl.href;
-  document.getElementById("videoOutput").replaceChildren(video);
+  const download = document.getElementById("downloadVideo");
+  download.style.display = "none";
 
-  const download=document.getElementById("downloadVideo");
-  download.href=videoUrl.href;
-  download.style.display="block";
-  status.textContent="Your AI video is ready!";
- } catch(error) {
-  status.textContent="Error: "+error.message;
- } finally {
-  button.disabled=false;
- }
+  try {
+    status.textContent = "Creating your video task...";
+
+    const base = WORKER_URL.replace(/\/$/, "");
+
+    const response = await fetch(base + "/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: prompt,
+        seconds: 12,
+        size: "720P",
+        aspect_ratio: "16:9"
+      })
+    });
+
+    const task = await response.json();
+
+    if (!response.ok) {
+      throw new Error(task.error || "Video task creation failed.");
+    }
+
+    const videoId = task.video_id;
+
+    if (!videoId) {
+      throw new Error("Agnes did not return a video ID.");
+    }
+
+    status.textContent = "Video task created. Waiting for video...";
+
+    let result = null;
+
+    for (let i = 0; i < 200; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+
+      const check = await fetch(
+        base + "/api/status?video_id=" + encodeURIComponent(videoId)
+      );
+
+      result = await check.json();
+
+      if (!check.ok) {
+        throw new Error(result.error || "Could not check video status.");
+      }
+
+      status.textContent =
+        "Video status: " + (result.status || "processing") +
+        " | Progress: " + (result.progress ?? 0) + "%";
+
+      if (result.status === "completed") break;
+
+      if (result.status === "failed") {
+        throw new Error(
+          result.error?.message || "Agnes video generation failed."
+        );
+      }
+    }
+
+    if (!result || result.status !== "completed" || !result.url) {
+      throw new Error("Video is not ready yet. Please try again.");
+    }
+
+    const video = document.createElement("video");
+    video.controls = true;
+    video.playsInline = true;
+    video.src = result.url;
+
+    document.getElementById("videoOutput").replaceChildren(video);
+
+    download.href = result.url;
+    download.style.display = "block";
+
+    status.textContent = "Your AI video is ready!";
+
+  } catch (error) {
+    status.textContent = "Error: " + error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 </script>
 </body>
